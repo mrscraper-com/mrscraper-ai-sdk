@@ -16,11 +16,11 @@ The tools call the MrScraper API directly with `fetch`; besides the `ai` and
 | Tool | Factory | Description |
 | --- | --- | --- |
 | `status` | `statusTool()` | Return the raw account status API response without summarizing, redacting body fields, or adding calculated fields. |
-| `scrapeHtml` | `scrapeHtmlTool()` | Retrieve the raw HTML of a page. Browser rendering and a screenshot are optional. |
-| `scrapeMarkdown` | `scrapeMarkdownTool()` | Retrieve a page as Markdown. Browser rendering is optional. |
-| `getScreenshot` | `getScreenshotTool()` | Capture a base64 PNG screenshot of the full page, the top viewport, or a custom viewport size. Browser rendering is always enabled. |
+| `scrapeHtml` | `scrapeHtmlTool()` | Retrieve the raw HTML of a page. Browser rendering is optional. |
+| `scrapeMarkdown` | `scrapeMarkdownTool()` | Retrieve a page as clean Markdown. Browser rendering is optional. |
+| `getScreenshot` | `getScreenshotTool()` | Capture a base64 PNG screenshot of the full page, the first viewport, or a custom viewport. Browser rendering is always enabled. |
 | `scrapeBrand` | `scrapeBrandTool()` | Extract a website's colors, typography, logos, and social links as JSON. |
-| `scrapeJson` | `scrapeJsonTool()` | Extract structured JSON from a page using a natural-language prompt. Append Json Schema: and a JSON schema to shape the output. |
+| `scrapeJson` | `scrapeJsonTool()` | Extract structured JSON from a page using a natural-language prompt. |
 | `webSearch` | `webSearchTool()` | Search the web and return ranked results with titles, URLs, descriptions, and sources. |
 
 `mrscraperTools()` returns all seven, keyed by tool name.
@@ -74,25 +74,30 @@ Live scraping and search calls consume account quota.
 ## Page controls
 
 `scrapeHtml`, `scrapeMarkdown`, `getScreenshot`, and `scrapeJson` load a page
-and share these inputs. An input without a default is sent only when the model
-sets it, so the API's own default applies otherwise. Every request from these
-four tools also sends `saveResult=true`, so its result appears in the Result
-tab of your MrScraper dashboard.
+and share these inputs. An input with a default is always sent, with its
+default when the model leaves it out. An input without a default is sent only
+when the model sets it. Every request from these four tools also sends
+`saveResult=true`, so its result appears in the Result tab of your MrScraper
+dashboard.
 
 | Parameter | Type | Default | Tools | Description |
 | --- | --- | --- | --- | --- |
-| `url` | string | Required | all four | URL of the page to scrape. Must include the protocol (https://). |
-| `browserRendering` | boolean | Not sent | all but `getScreenshot` | Controls whether the page is loaded in a browser. Leave it out to load the page without a browser first and switch to a browser automatically if the request is blocked. Set true to always load the page in a browser, which JavaScript-heavy sites, SPAs, and pages that load content dynamically need. Set false to never use a browser. |
-| `timeout` | integer, 1 to 330 | Not sent | all four | Maximum seconds to wait for the scrape before the request times out, from 1 to 330. Increase for slow or complex pages. Defaults to 300. |
-| `warmStart` | boolean | Not sent | all but `getScreenshot` | Opens the site's home page first to warm the session before loading the target URL. Useful for sites that expect a normal browsing session before deeper pages. |
-| `blockResources` | boolean | Not sent | all but `getScreenshot` | Blocks images, fonts, and stylesheets from loading. Speeds up scraping and reduces bandwidth usage. |
-| `waitForSelector` | string, 1 to 500 characters | Not sent | all four | Waits until a specific CSS selector or text appears on the page before returning it, such as #results. Up to 500 characters. Useful for content that loads asynchronously after the initial page load. |
-| `geoCode` | string, two letters | Not sent | all four | Two-letter country code to load the page from, such as us or gb. Defaults to the United States. |
-| `maxAge` | integer, 0 to 604800000 | `0` | all four | Serves a cached result of the same request when it is newer than this age, in milliseconds, such as 86400000 for 1 day. Up to 604800000 (7 days). 0, the default, always scrapes fresh. A cached result costs the same tokens as the original scrape. |
-| `maxRetries` | integer, 0 or more | Not sent | all four | Maximum number of retries for the request. Omit for no limit. |
+| `url` | string | Required | all four | Absolute HTTP or HTTPS URL of the page to process. |
+| `browserRendering` | boolean | Not sent | all but `getScreenshot` | Whether to load the page in a browser: true enables it, false disables it unless required. Omit to try without a browser first and switch automatically if blocked. waitForSelector forces true. |
+| `timeout` | integer, 1 to 330 | `300` | all four | Maximum seconds to wait for the page to fully load before the request times out. Increase for slow or complex pages. |
+| `warmStart` | boolean | `false` | all but `getScreenshot` | Warm up session before going directly to the target URL. |
+| `blockResources` | boolean | `false` | all but `getScreenshot` | Block images, fonts, and stylesheets from loading. Speeds up scraping and reduces bandwidth usage. |
+| `waitForSelector` | string, 1 to 500 characters | Not sent | all four | Pause until a specific CSS selector or text appears on the page. Useful for content that loads asynchronously after the initial page load. Requires a rendered page. Setting this parameter automatically forces browserRendering to true. |
+| `geoCode` | string, two letters | Not sent | all four | Two-letter country code to load the page from, sent in lowercase. |
+| `maxAge` | integer (milliseconds), 0 to 604800000 | `0` | all four | Return a cached result of the same request when it is newer than the selected age. Set to 0 to always fetch fresh results. A cached result costs the same tokens as the original scrape. |
+| `maxRetries` | integer, 0 or more | Not sent | all four | Maximum number of retries, as a nonnegative integer. Omit this parameter for no limit. |
+| `tokenCap` | integer, 0 or more | Not sent | all four | Maximum total tokens the scrape and its retries can use. Automatic retries are bounded by this cap, so the total tokens for a single run stay at or below the value you set. Omit for no limit. |
+| `cookies` | string | Not sent | all but `scrapeJson` | Cookies to send to the target site, as name=value pairs separated by semicolons (URL-encoded), for pages behind a login session. The gateway sends them as the Cookie header and never forwards the parameter itself. A standard Cookie request header works too; this parameter wins when both are sent. Requests with cookies skip the result cache. |
 
-Country codes are sent in lowercase. The HTTP request allows the page timeout
-(300 seconds when `timeout` is not set) plus 30 seconds.
+Setting `waitForSelector` sends `browserRendering=true`, even when
+`browserRendering` is false. `cookies` is sent as given, for example
+`cookies=cookie_name%3Dvalue` after query encoding. The HTTP request allows
+`timeout` plus 30 seconds (330 seconds by default).
 
 ## Service reference
 
@@ -115,17 +120,22 @@ headers are removed.
 
 Tool `scrapeHtml`, factory `scrapeHtmlTool()`.
 
-Retrieve the raw HTML of a page. Browser rendering and a screenshot are optional.
+Retrieve the raw HTML of a page. Browser rendering is optional.
 
 Inputs, in order: `url`, `browserRendering`, `timeout`, `warmStart`,
-`blockResources`, `waitForSelector`, `geoCode`, `maxAge`, `maxRetries` (see
-[Page controls](#page-controls)), and:
+`blockResources`, `waitForSelector`, `geoCode`, `maxAge`, `maxRetries`,
+`screenshot`, `tokenCap`, `cookies` (see [Page controls](#page-controls)),
+where:
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `screenshot` | string: `full`, `top`, or `<width>x<height>[-<zoom>]` | Not sent | Also captures a screenshot of the rendered page as a base64-encoded PNG: full captures the entire scroll height, top captures the first viewport, and <width>x<height> sets the viewport size in pixels with an optional -<zoom> percent, such as 1280x800 or 1920x1080-75. Width and height range from 100 to 3840, zoom from 25 to 300. Setting it forces browser rendering. Leave it out for no screenshot. |
+| `screenshot` | boolean | `false` | Capture a screenshot too (forces browser rendering). Set to true to include a screenshot, or false (default) for none. |
 
-Always sent: `html=true`, `markdown=false`, `saveResult=true`.
+Query fields, in order: `url`, `html=true`, `markdown=false`,
+`browserRendering`, `timeout`, `warmStart`, `blockResources`,
+`waitForSelector`, `geoCode`, `saveResult=true`, `tokenCap`, `maxAge`,
+`maxRetries`, `screenshot`, `cookies`. `browserRendering` is sent as set, and
+as `true` when `waitForSelector` is set or `screenshot` is true.
 
 Example input and the request it sends:
 
@@ -133,42 +143,48 @@ Example input and the request it sends:
 {
   "url": "https://example.com",
   "browserRendering": true,
-  "waitForSelector": "#results",
-  "screenshot": "1280x800"
+  "warmStart": true,
+  "waitForSelector": "body",
+  "timeout": 120,
+  "tokenCap": 20,
+  "cookies": "cookie_name=value"
 }
 ```
 
 ```text
-GET https://api.mrscraper.com/?url=https%3A%2F%2Fexample.com&browserRendering=true&waitForSelector=%23results&maxAge=0&screenshot=1280x800&html=true&markdown=false&saveResult=true
+GET https://api.mrscraper.com/?url=https%3A%2F%2Fexample.com&html=true&markdown=false&browserRendering=true&timeout=120&warmStart=true&blockResources=false&waitForSelector=body&saveResult=true&tokenCap=20&maxAge=0&screenshot=false&cookies=cookie_name%3Dvalue
 ```
 
-Response: HTML text. With `screenshot` set, JSON with `html` and `screenshot`.
+Response: HTML text. With `screenshot` true, JSON with `html` and a base64
+`screenshot`.
 
 ### Scrape Markdown
 
 Tool `scrapeMarkdown`, factory `scrapeMarkdownTool()`.
 
-Retrieve a page as Markdown. Browser rendering is optional.
+Retrieve a page as clean Markdown. Browser rendering is optional.
 
-Inputs, in order: `url`, `browserRendering`, `timeout`, `geoCode`,
-`warmStart`, `blockResources`, `waitForSelector`, `maxAge`, `maxRetries` (see
-[Page controls](#page-controls)).
+Inputs, in order: `url`, `browserRendering`, `timeout`, `warmStart`,
+`blockResources`, `waitForSelector`, `geoCode`, `maxAge`, `maxRetries`,
+`tokenCap`, `cookies` (see [Page controls](#page-controls)).
 
-Always sent: `markdown=true`, `html=false`, `screenshot=false`,
-`saveResult=true`.
+Query fields, in order: `url`, `markdown=true`, `html=false`,
+`screenshot=false`, `browserRendering`, `timeout`, `warmStart`,
+`blockResources`, `waitForSelector`, `geoCode`, `saveResult=true`,
+`tokenCap`, `maxAge`, `maxRetries`, `cookies`.
 
 Example input and the request it sends:
 
 ```json
 {
   "url": "https://example.com",
-  "geoCode": "gb",
+  "geoCode": "GB",
   "maxAge": 86400000
 }
 ```
 
 ```text
-GET https://api.mrscraper.com/?url=https%3A%2F%2Fexample.com&geoCode=gb&maxAge=86400000&markdown=true&html=false&screenshot=false&saveResult=true
+GET https://api.mrscraper.com/?url=https%3A%2F%2Fexample.com&markdown=true&html=false&screenshot=false&timeout=300&warmStart=false&blockResources=false&geoCode=gb&saveResult=true&maxAge=86400000
 ```
 
 Response: Markdown text.
@@ -177,17 +193,19 @@ Response: Markdown text.
 
 Tool `getScreenshot`, factory `getScreenshotTool()`.
 
-Capture a base64 PNG screenshot of the full page, the top viewport, or a custom viewport size. Browser rendering is always enabled.
+Capture a base64 PNG screenshot of the full page, the first viewport, or a custom viewport. Browser rendering is always enabled.
 
-Inputs, in order: `url`, `screenshot`, `timeout`, `geoCode`,
-`waitForSelector`, `maxAge`, `maxRetries` (see [Page controls](#page-controls)).
+Inputs, in order: `url`, `screenshot`, `timeout`, `waitForSelector`,
+`geoCode`, `maxAge`, `maxRetries`, `tokenCap`, `cookies` (see
+[Page controls](#page-controls)), where:
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `screenshot` | string: `full`, `top`, or `<width>x<height>[-<zoom>]` | `"full"` | Screenshot area: full captures the entire scroll height (the default), top captures the first viewport, and <width>x<height> sets the viewport size in pixels with an optional -<zoom> percent, such as 1280x800 or 1920x1080-75. Width and height range from 100 to 3840, zoom from 25 to 300. The image is a base64-encoded PNG. |
+| `screenshot` | string: `full`, `top`, or `WIDTHxHEIGHT[-ZOOM]` | `"full"` | full (default) captures the entire scroll height, top captures the first viewport, or a custom size WIDTHxHEIGHT with optional -ZOOM, e.g. 1280x800 or 1920x1080-75. Width/height 100 to 3840, zoom 25 to 300. |
 
-Always sent: `browserRendering=true`, `html=false`, `markdown=false`,
-`saveResult=true`.
+Query fields, in order: `url`, `screenshot`, `html=false`, `markdown=false`,
+`browserRendering=true`, `timeout`, `waitForSelector`, `geoCode`,
+`saveResult=true`, `tokenCap`, `maxAge`, `maxRetries`, `cookies`.
 
 Example input and the request it sends:
 
@@ -199,10 +217,11 @@ Example input and the request it sends:
 ```
 
 ```text
-GET https://api.mrscraper.com/?url=https%3A%2F%2Fexample.com&screenshot=1920x1080-75&maxAge=0&browserRendering=true&html=false&markdown=false&saveResult=true
+GET https://api.mrscraper.com/?url=https%3A%2F%2Fexample.com&screenshot=1920x1080-75&html=false&markdown=false&browserRendering=true&timeout=300&saveResult=true&maxAge=0
 ```
 
-Response: JSON with the base64 PNG in `screenshot`.
+Response: JSON with the base64 PNG in `screenshot` and the page `html` (the
+API includes the HTML although `html=false` is sent).
 
 ### Scrape brand
 
@@ -212,7 +231,7 @@ Extract a website's colors, typography, logos, and social links as JSON.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `url` | string | Required | URL of the page to scrape. Must include the protocol (https://). |
+| `url` | string | Required | Absolute HTTP or HTTPS URL of the page to process. |
 
 The request is
 `GET https://api.mrscraper.com/?action=brand-scraping&url=…&bundle=none`, with
@@ -226,21 +245,25 @@ data.data.brand in the response envelope.
 
 Tool `scrapeJson`, factory `scrapeJsonTool()`.
 
-Extract structured JSON from a page using a natural-language prompt. Append Json Schema: and a JSON schema to shape the output.
+Extract structured JSON from a page using a natural-language prompt.
 
-Inputs, in order: `url`, `prompt`, `html`, `screenshot`, `browserRendering`,
-`waitForSelector`, `warmStart`, `blockResources`, `timeout`, `geoCode`,
-`maxAge`, `maxRetries` (see [Page controls](#page-controls)), where:
+Inputs, in order: `url`, `prompt`, `html`, `browserRendering`, `timeout`,
+`warmStart`, `blockResources`, `waitForSelector`, `geoCode`, `maxAge`,
+`maxRetries`, `screenshot`, `tokenCap` (see [Page controls](#page-controls);
+`cookies` is not accepted), where:
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `prompt` | string | Not sent | Description of the data shape you want back, for example fields like title, price, and rating. The prompt only parses the scraped content; it cannot instruct the scraper itself. To shape the output with a JSON schema, append it to the prompt as a Json Schema: section. Defaults to "Extract all data as complete as possible." |
-| `html` | boolean | `true` | Returns the raw HTML of the scraped page in the response. On by default; set false to leave it out. |
-| `screenshot` | boolean | `false` | Captures a screenshot of the rendered page as a base64-encoded image. Useful for verifying what the scraper actually saw. Off by default. |
+| `prompt` | string | `"Extract all data as complete as possible."` | Describe the data shape you want back (e.g. fields like title, price, rating). This prompt only parses the scraped content. It cannot instruct the scraper flow itself. |
+| `html` | boolean | `true` | Whether to include the page HTML in the response. |
+| `screenshot` | boolean | `false` | Whether to include a base64 screenshot in the response. |
 
-Always sent: `agent=general`, `saveResult=true`. The request is a GET. If its
-URL would exceed 8,000 characters, it switches to POST with `url`, `prompt`,
-and `agent` in a JSON body; the other values stay in the query.
+Query fields, in order: `url`, `prompt`, `agent=general`, `html`,
+`browserRendering`, `timeout`, `warmStart`, `blockResources`,
+`waitForSelector`, `geoCode`, `saveResult=true`, `tokenCap`, `maxAge`,
+`maxRetries`, `screenshot`. The request is a GET. If its URL would exceed
+8,000 characters, it switches to POST with `url`, `prompt`, and `agent` in a
+JSON body; the other fields stay in the query.
 
 Example input and the request it sends:
 
@@ -253,11 +276,11 @@ Example input and the request it sends:
 ```
 
 ```text
-GET https://api.mrscraper.com/?url=https%3A%2F%2Fexample.com&prompt=Extract+the+first+2+items+with+title+and+price.&html=false&screenshot=false&maxAge=0&saveResult=true&agent=general
+GET https://api.mrscraper.com/?url=https%3A%2F%2Fexample.com&prompt=Extract+the+first+2+items+with+title+and+price.&agent=general&html=false&timeout=300&warmStart=false&blockResources=false&saveResult=true&maxAge=0&screenshot=false
 ```
 
-Response: Extraction results are in the API body's data field and follow the
-requested schema, plus `html` by default and `screenshot` when requested.
+Response: Extraction results are in the API body's data field, plus `html`
+unless it is false and `screenshot` when it is true.
 
 ### Web search
 
@@ -267,11 +290,12 @@ Search the web and return ranked results with titles, URLs, descriptions, and so
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `query` | string, trimmed, 1 to 1000 characters | Required | The search query, from 1 to 1000 characters. |
-| `country` | string, two letters | Not sent | Two-letter country code to run the search from. Defaults to the United States. |
-| `numResults` | integer, 10 to 100 | Not sent | How many results to return, from 10 to 100. The search may return fewer. Defaults to 10. |
+| `query` | string, 1 to 1000 characters after trimming | Required | Search query text, trimmed before sending, containing 1 to 1000 characters. |
+| `country` | string, two letters | Not sent | Two-letter country code to search from, sent in lowercase. |
+| `numResults` | integer, 10 to 100 | `10` | Number of search results to request, as an integer from 10 to 100. Fewer results may be returned. |
 
-Always sent: `action=websearch`. The HTTP deadline is fixed at 120 seconds.
+Query fields, in order: `action=websearch`, `query`, `country`, `numResults`.
+The HTTP deadline is fixed at 120 seconds.
 
 Example input and the request it sends:
 
@@ -335,9 +359,10 @@ types `MrScraperResponse`, `PageData`, `WebSearchResponse`, and
 ### Data and permissions
 
 The tools send target URLs, search queries, and request options to MrScraper's
-API. Page results are saved to your MrScraper dashboard. Use the tools only for
-public or otherwise authorized content, and follow the target site's terms.
-See the [Privacy Policy](https://mrscraper.com/privacy-policy) and
+API, including any `cookies`, which go on to the target site. Page results are
+saved to your MrScraper dashboard. Use the tools only for public or otherwise
+authorized content, and follow the target site's terms. See the
+[Privacy Policy](https://mrscraper.com/privacy-policy) and
 [Acceptable Use Policy](https://mrscraper.com/acceptable-use-policy).
 
 ### Links

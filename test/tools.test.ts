@@ -27,7 +27,6 @@ const REMOVED_INPUTS: Record<string, unknown> = {
   proxyCountry: "us",
   waitUntil: "load",
   returnCookie: true,
-  tokenCap: 100,
   record: true,
   action: "scrape",
   saveResult: false,
@@ -110,8 +109,15 @@ describe("statusTool", () => {
   });
 });
 
+/** The browserRendering value of the single request a tool sent; undefined when it was left out. */
+async function browserRenderingSent(tool: Tool, input: Record<string, unknown>): Promise<string | undefined> {
+  const fetchMock = stubFetch(() => Response.json({}));
+  await run(tool, input);
+  return new URL(sent(fetchMock).url).searchParams.get("browserRendering") ?? undefined;
+}
+
 describe("scrapeHtmlTool", () => {
-  it("sends the url, maxAge=0, and the fixed values when the model sets nothing else", async () => {
+  it("sends the url, the defaults, and the fixed values when the model sets nothing else", async () => {
     const html = "<html><body>Example page content...</body></html>";
     const fetchMock = stubFetch(
       () => new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }),
@@ -120,7 +126,7 @@ describe("scrapeHtmlTool", () => {
     const request = sent(fetchMock);
     expect(request.method).toBe("GET");
     expect(request.url).toBe(
-      `${SCRAPER_API}?url=https%3A%2F%2Fwww.scrapethissite.com&maxAge=0&html=true&markdown=false&saveResult=true`,
+      `${SCRAPER_API}?url=https%3A%2F%2Fwww.scrapethissite.com&html=true&markdown=false&timeout=300&warmStart=false&blockResources=false&saveResult=true&maxAge=0&screenshot=false`,
     );
     expect(request.body).toBeUndefined();
     expect(request.headers.get("x-api-token")).toBe(KEY);
@@ -128,11 +134,11 @@ describe("scrapeHtmlTool", () => {
     expect(result).toEqual({ status_code: 200, data: html, headers: { "content-type": "text/html; charset=utf-8" } });
   });
 
-  it("sends every input the model sets, in order, with the country code in lowercase", async () => {
+  it("sends every input the model sets in the spec's order, with the country code in lowercase", async () => {
     const fetchMock = stubFetch(() => Response.json({ html: "<html></html>", screenshot: "iVBORw0KGgo=" }));
     await run(scrapeHtmlTool({ apiKey: KEY }), {
       url: PAGE_URL,
-      browserRendering: false,
+      browserRendering: true,
       timeout: 330,
       warmStart: true,
       blockResources: true,
@@ -140,36 +146,46 @@ describe("scrapeHtmlTool", () => {
       geoCode: "GB",
       maxAge: 86400000,
       maxRetries: 0,
-      screenshot: "1920x1080-75",
+      screenshot: true,
+      tokenCap: 5000,
+      cookies: "session=abc123; theme=dark",
     });
-    expect(sent(fetchMock).query).toEqual([
+    const request = sent(fetchMock);
+    expect(request.query).toEqual([
       ["url", PAGE_URL],
-      ["browserRendering", "false"],
+      ["html", "true"],
+      ["markdown", "false"],
+      ["browserRendering", "true"],
       ["timeout", "330"],
       ["warmStart", "true"],
       ["blockResources", "true"],
       ["waitForSelector", "#results"],
       ["geoCode", "gb"],
+      ["saveResult", "true"],
+      ["tokenCap", "5000"],
       ["maxAge", "86400000"],
       ["maxRetries", "0"],
-      ["screenshot", "1920x1080-75"],
-      ["html", "true"],
-      ["markdown", "false"],
-      ["saveResult", "true"],
+      ["screenshot", "true"],
+      ["cookies", "session=abc123; theme=dark"],
     ]);
+    expect(request.url.endsWith("&screenshot=true&cookies=session%3Dabc123%3B+theme%3Ddark")).toBe(true);
   });
 
-  it("accepts the screenshot forms and range limits", async () => {
-    const tool = scrapeHtmlTool();
-    for (const screenshot of ["full", "top", "1280x800", "100x100-25", "3840x3840-300"]) {
-      expect(await accepts(tool, { url: PAGE_URL, screenshot }), screenshot).toBe(true);
+  it("sends browserRendering as set, and true for waitForSelector or a screenshot", async () => {
+    const tool = scrapeHtmlTool({ apiKey: KEY });
+    const cases: [Record<string, unknown>, string | undefined][] = [
+      [{}, undefined],
+      [{ browserRendering: false }, "false"],
+      [{ browserRendering: true }, "true"],
+      [{ screenshot: false, browserRendering: false }, "false"],
+      [{ screenshot: true }, "true"],
+      [{ screenshot: true, browserRendering: false }, "true"],
+      [{ waitForSelector: "#results" }, "true"],
+      [{ waitForSelector: "#results", browserRendering: false }, "true"],
+    ];
+    for (const [input, expected] of cases) {
+      expect(await browserRenderingSent(tool, { url: PAGE_URL, ...input }), JSON.stringify(input)).toBe(expected);
     }
-    for (const screenshot of ["", "viewport", "FULL", "99x800", "1280x3841", "12800x800", "1280x800-24", "1280x800-301"]) {
-      expect(await accepts(tool, { url: PAGE_URL, screenshot }), screenshot).toBe(false);
-    }
-    expect(await accepts(tool, { url: PAGE_URL, timeout: 1, maxAge: 604800000, waitForSelector: "x".repeat(500) })).toBe(
-      true,
-    );
   });
 
   it("rejects removed and invalid inputs before any request", async () => {
@@ -183,23 +199,41 @@ describe("scrapeHtmlTool", () => {
       { url: PAGE_URL, markdown: true },
       { url: PAGE_URL, timeout: 0 },
       { url: PAGE_URL, timeout: 331 },
+      { url: PAGE_URL, timeout: 1.5 },
+      { url: PAGE_URL, warmStart: "true" },
       { url: PAGE_URL, geoCode: "usa" },
       { url: PAGE_URL, maxAge: -1 },
       { url: PAGE_URL, maxAge: 604800001 },
       { url: PAGE_URL, maxRetries: -1 },
       { url: PAGE_URL, waitForSelector: "  " },
       { url: PAGE_URL, waitForSelector: "x".repeat(501) },
+      { url: PAGE_URL, screenshot: "full" },
+      { url: PAGE_URL, tokenCap: -1 },
+      { url: PAGE_URL, tokenCap: 1.5 },
+      { url: PAGE_URL, tokenCap: "100" },
+      { url: PAGE_URL, cookies: "" },
+      { url: PAGE_URL, cookies: { session: "abc123" } },
     ]) {
       expect(await accepts(tool, input), JSON.stringify(input)).toBe(false);
     }
+    expect(
+      await accepts(tool, {
+        url: PAGE_URL,
+        timeout: 1,
+        maxAge: 604800000,
+        waitForSelector: "x".repeat(500),
+        tokenCap: 0,
+        cookies: "a=b",
+      }),
+    ).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("sends a requested screenshot to the model as an image part", async () => {
     stubFetch(() => Response.json({ html: "<html></html>", screenshot: "iVBORw0KGgo=" }));
     const tool = scrapeHtmlTool({ apiKey: KEY });
-    const input = await parse(tool, { url: PAGE_URL, screenshot: "top" });
-    const output = await run(tool, { url: PAGE_URL, screenshot: "top" });
+    const input = await parse(tool, { url: PAGE_URL, screenshot: true });
+    const output = await run(tool, { url: PAGE_URL, screenshot: true });
     const modelOutput = await tool.toModelOutput!({ toolCallId: "call-1", input, output });
     expect(modelOutput.type === "content" && modelOutput.value).toEqual([
       {
@@ -216,7 +250,7 @@ describe("scrapeHtmlTool", () => {
 });
 
 describe("scrapeMarkdownTool", () => {
-  it("sends the url, maxAge=0, and the fixed values when the model sets nothing else", async () => {
+  it("sends the url, the defaults, and the fixed values when the model sets nothing else", async () => {
     const fetchMock = stubFetch(
       () => new Response("# Example page", { headers: { "content-type": "text/markdown; charset=utf-8" } }),
     );
@@ -224,45 +258,58 @@ describe("scrapeMarkdownTool", () => {
     const request = sent(fetchMock);
     expect(request.method).toBe("GET");
     expect(request.url).toBe(
-      `${SCRAPER_API}?url=https%3A%2F%2Fwww.scrapethissite.com&maxAge=0&markdown=true&html=false&screenshot=false&saveResult=true`,
+      `${SCRAPER_API}?url=https%3A%2F%2Fwww.scrapethissite.com&markdown=true&html=false&screenshot=false&timeout=300&warmStart=false&blockResources=false&saveResult=true&maxAge=0`,
     );
     expect(result.data).toBe("# Example page");
   });
 
-  it("sends every input the model sets, in order", async () => {
+  it("sends every input the model sets in the spec's order", async () => {
     const fetchMock = stubFetch(() => new Response("# Example page", { headers: { "content-type": "text/markdown" } }));
     await run(scrapeMarkdownTool({ apiKey: KEY }), {
       url: PAGE_URL,
-      browserRendering: true,
+      browserRendering: false,
       timeout: 120,
-      geoCode: "ID",
-      warmStart: false,
-      blockResources: false,
+      warmStart: true,
+      blockResources: true,
       waitForSelector: "main",
+      geoCode: "ID",
       maxAge: 3600000,
       maxRetries: 2,
+      tokenCap: 0,
+      cookies: "cookie_name=value",
     });
     expect(sent(fetchMock).query).toEqual([
       ["url", PAGE_URL],
-      ["browserRendering", "true"],
-      ["timeout", "120"],
-      ["geoCode", "id"],
-      ["warmStart", "false"],
-      ["blockResources", "false"],
-      ["waitForSelector", "main"],
-      ["maxAge", "3600000"],
-      ["maxRetries", "2"],
       ["markdown", "true"],
       ["html", "false"],
       ["screenshot", "false"],
+      ["browserRendering", "true"],
+      ["timeout", "120"],
+      ["warmStart", "true"],
+      ["blockResources", "true"],
+      ["waitForSelector", "main"],
+      ["geoCode", "id"],
       ["saveResult", "true"],
+      ["tokenCap", "0"],
+      ["maxAge", "3600000"],
+      ["maxRetries", "2"],
+      ["cookies", "cookie_name=value"],
     ]);
+  });
+
+  it("sends browserRendering as set, and true for waitForSelector", async () => {
+    const tool = scrapeMarkdownTool({ apiKey: KEY });
+    expect(await browserRenderingSent(tool, { url: PAGE_URL })).toBeUndefined();
+    expect(await browserRenderingSent(tool, { url: PAGE_URL, browserRendering: false })).toBe("false");
+    expect(await browserRenderingSent(tool, { url: PAGE_URL, browserRendering: false, waitForSelector: "main" })).toBe(
+      "true",
+    );
   });
 
   it("rejects removed inputs and the fixed output fields", async () => {
     const tool = scrapeMarkdownTool();
     await rejectsRemovedInputs(tool, { url: PAGE_URL });
-    for (const field of [{ html: true }, { markdown: false }, { screenshot: "full" }]) {
+    for (const field of [{ html: true }, { markdown: false }, { screenshot: false }]) {
       expect(await accepts(tool, { url: PAGE_URL, ...field }), JSON.stringify(field)).toBe(false);
     }
   });
@@ -275,46 +322,69 @@ describe("getScreenshotTool", () => {
     const request = sent(fetchMock);
     expect(request.method).toBe("GET");
     expect(request.url).toBe(
-      `${SCRAPER_API}?url=https%3A%2F%2Fwww.scrapethissite.com&screenshot=full&maxAge=0&browserRendering=true&html=false&markdown=false&saveResult=true`,
+      `${SCRAPER_API}?url=https%3A%2F%2Fwww.scrapethissite.com&screenshot=full&html=false&markdown=false&browserRendering=true&timeout=300&saveResult=true&maxAge=0`,
     );
   });
 
-  it("sends every input the model sets, in order", async () => {
+  it("sends every input the model sets in the spec's order", async () => {
     const fetchMock = stubFetch(() => Response.json({ screenshot: "iVBORw0KGgo=" }));
     await run(getScreenshotTool({ apiKey: KEY }), {
       url: PAGE_URL,
-      screenshot: "1280x800",
+      screenshot: "1920x1080-75",
       timeout: 60,
-      geoCode: "us",
       waitForSelector: ".chart",
+      geoCode: "US",
       maxAge: 0,
       maxRetries: 1,
+      tokenCap: 20,
+      cookies: "session=abc123",
     });
     expect(sent(fetchMock).query).toEqual([
       ["url", PAGE_URL],
-      ["screenshot", "1280x800"],
-      ["timeout", "60"],
-      ["geoCode", "us"],
-      ["waitForSelector", ".chart"],
-      ["maxAge", "0"],
-      ["maxRetries", "1"],
-      ["browserRendering", "true"],
+      ["screenshot", "1920x1080-75"],
       ["html", "false"],
       ["markdown", "false"],
+      ["browserRendering", "true"],
+      ["timeout", "60"],
+      ["waitForSelector", ".chart"],
+      ["geoCode", "us"],
       ["saveResult", "true"],
+      ["tokenCap", "20"],
+      ["maxAge", "0"],
+      ["maxRetries", "1"],
+      ["cookies", "session=abc123"],
     ]);
+  });
+
+  it("accepts the screenshot forms and range limits", async () => {
+    const tool = getScreenshotTool();
+    for (const screenshot of ["full", "top", "1280x800", "100x100-25", "3840x3840-300"]) {
+      expect(await accepts(tool, { url: PAGE_URL, screenshot }), screenshot).toBe(true);
+    }
+    for (const screenshot of [
+      "",
+      "viewport",
+      "FULL",
+      "99x800",
+      "1280x3841",
+      "12800x800",
+      "1280x800-24",
+      "1280x800-301",
+      true,
+    ]) {
+      expect(await accepts(tool, { url: PAGE_URL, screenshot }), String(screenshot)).toBe(false);
+    }
   });
 
   it("rejects removed inputs and inputs the screenshot service does not take", async () => {
     const tool = getScreenshotTool();
     await rejectsRemovedInputs(tool, { url: PAGE_URL });
     for (const field of [
-      { browserRendering: false },
+      { browserRendering: true },
       { html: true },
       { markdown: true },
-      { blockResources: true },
-      { warmStart: true },
-      { screenshot: "viewport" },
+      { blockResources: false },
+      { warmStart: false },
     ]) {
       expect(await accepts(tool, { url: PAGE_URL, ...field }), JSON.stringify(field)).toBe(false);
     }
@@ -358,80 +428,113 @@ describe("scrapeBrandTool", () => {
 
   it("takes only the url", async () => {
     const tool = scrapeBrandTool();
-    for (const field of [{ timeout: 60 }, { geoCode: "us" }, { warmStart: true }, { maxAge: 0 }, { bundle: "full" }]) {
+    for (const field of [
+      { timeout: 60 },
+      { geoCode: "us" },
+      { warmStart: true },
+      { maxAge: 0 },
+      { tokenCap: 100 },
+      { cookies: "session=abc123" },
+      { bundle: "full" },
+    ]) {
       expect(await accepts(tool, { url: BRAND_URL, ...field }), JSON.stringify(field)).toBe(false);
     }
   });
 });
 
 describe("scrapeJsonTool", () => {
-  it("sends the url, the output defaults, maxAge=0, and the fixed values when the model sets nothing else", async () => {
+  it("sends the url, the defaults, and the fixed values when the model sets nothing else", async () => {
     const fetchMock = stubFetch(() => Response.json({ success: true, data: [], html: "<html></html>" }));
     await run(scrapeJsonTool({ apiKey: KEY }), { url: JSON_URL });
     const request = sent(fetchMock);
     expect(request.method).toBe("GET");
     expect(request.body).toBeUndefined();
     expect(request.url).toBe(
-      `${SCRAPER_API}?url=https%3A%2F%2Fmrscraper.com%2Fpricing&html=true&screenshot=false&maxAge=0&saveResult=true&agent=general`,
+      `${SCRAPER_API}?url=https%3A%2F%2Fmrscraper.com%2Fpricing&prompt=Extract+all+data+as+complete+as+possible.&agent=general&html=true&timeout=300&warmStart=false&blockResources=false&saveResult=true&maxAge=0&screenshot=false`,
     );
   });
 
-  it("sends every input the model sets, in order", async () => {
+  it("sends every input the model sets in the spec's order", async () => {
     const fetchMock = stubFetch(() => Response.json({ success: true, data: [] }));
     await run(scrapeJsonTool({ apiKey: KEY }), {
       url: JSON_URL,
       prompt: "Extract each plan with name and price.",
       html: false,
-      screenshot: true,
       browserRendering: true,
-      waitForSelector: "#pricing",
+      timeout: 200,
       warmStart: true,
       blockResources: true,
-      timeout: 200,
+      waitForSelector: "#pricing",
       geoCode: "SG",
       maxAge: 1000,
       maxRetries: 3,
+      screenshot: true,
+      tokenCap: 100,
     });
     expect(sent(fetchMock).query).toEqual([
       ["url", JSON_URL],
       ["prompt", "Extract each plan with name and price."],
+      ["agent", "general"],
       ["html", "false"],
-      ["screenshot", "true"],
       ["browserRendering", "true"],
-      ["waitForSelector", "#pricing"],
+      ["timeout", "200"],
       ["warmStart", "true"],
       ["blockResources", "true"],
-      ["timeout", "200"],
+      ["waitForSelector", "#pricing"],
       ["geoCode", "sg"],
+      ["saveResult", "true"],
+      ["tokenCap", "100"],
       ["maxAge", "1000"],
       ["maxRetries", "3"],
-      ["saveResult", "true"],
-      ["agent", "general"],
+      ["screenshot", "true"],
     ]);
   });
 
+  it("sends browserRendering as set, and true for waitForSelector", async () => {
+    const tool = scrapeJsonTool({ apiKey: KEY });
+    expect(await browserRenderingSent(tool, { url: JSON_URL })).toBeUndefined();
+    expect(await browserRenderingSent(tool, { url: JSON_URL, screenshot: true })).toBeUndefined();
+    expect(await browserRenderingSent(tool, { url: JSON_URL, browserRendering: false })).toBe("false");
+    expect(
+      await browserRenderingSent(tool, { url: JSON_URL, browserRendering: false, waitForSelector: "#pricing" }),
+    ).toBe("true");
+  });
+
   it("switches to POST when the GET URL would exceed 8,000 characters", async () => {
-    const fixed = `${SCRAPER_API}?url=https%3A%2F%2Fmrscraper.com%2Fpricing&prompt=&html=true&screenshot=false&maxAge=0&saveResult=true&agent=general`;
+    const fixed = `${SCRAPER_API}?url=https%3A%2F%2Fmrscraper.com%2Fpricing&prompt=&agent=general&html=true&timeout=300&warmStart=false&blockResources=false&saveResult=true&maxAge=0&screenshot=false`;
     const longest = "x".repeat(8000 - fixed.length);
     const fetchMock = stubFetch(() => Response.json({ success: true, data: [] }));
     const tool = scrapeJsonTool({ apiKey: KEY });
     await run(tool, { url: JSON_URL, prompt: longest });
     await run(tool, { url: JSON_URL, prompt: `${longest}x` });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await run(tool, { url: JSON_URL, prompt: `${longest}x`, waitForSelector: "#pricing", tokenCap: 50 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     const [getUrl, getInit] = fetchMock.mock.calls[0]!;
     const [postUrl, postInit] = fetchMock.mock.calls[1]!;
     expect(getInit.method).toBe("GET");
     expect(getUrl.length).toBe(8000);
     expect(postInit.method).toBe("POST");
-    expect(postUrl).toBe(`${SCRAPER_API}?html=true&screenshot=false&maxAge=0&saveResult=true`);
+    expect(postUrl).toBe(
+      `${SCRAPER_API}?html=true&timeout=300&warmStart=false&blockResources=false&saveResult=true&maxAge=0&screenshot=false`,
+    );
     expect(JSON.parse(String(postInit.body))).toEqual({ url: JSON_URL, prompt: `${longest}x`, agent: "general" });
     expect(new Headers(postInit.headers).get("content-type")).toBe("application/json");
+    expect(fetchMock.mock.calls[2]![0]).toBe(
+      `${SCRAPER_API}?html=true&browserRendering=true&timeout=300&warmStart=false&blockResources=false&waitForSelector=%23pricing&saveResult=true&tokenCap=50&maxAge=0&screenshot=false`,
+    );
   });
 
-  it("rejects removed inputs, fixed values, and a blank prompt", async () => {
+  it("rejects removed inputs, fixed values, cookies, and a blank prompt", async () => {
     const tool = scrapeJsonTool();
     await rejectsRemovedInputs(tool, { url: JSON_URL });
-    for (const field of [{ agent: "general" }, { markdown: true }, { prompt: "" }, { prompt: "   " }, { screenshot: "full" }]) {
+    for (const field of [
+      { agent: "general" },
+      { markdown: true },
+      { prompt: "" },
+      { prompt: "   " },
+      { screenshot: "full" },
+      { cookies: "session=abc123" },
+    ]) {
       expect(await accepts(tool, { url: JSON_URL, ...field }), JSON.stringify(field)).toBe(false);
     }
   });
@@ -451,7 +554,7 @@ describe("scrapeJsonTool", () => {
 });
 
 describe("webSearchTool", () => {
-  it("sends the websearch action and the trimmed query when the model sets nothing else", async () => {
+  it("sends the websearch action, the trimmed query, and numResults=10 when the model sets nothing else", async () => {
     const body = {
       success: true,
       message: "Example response",
@@ -463,7 +566,7 @@ describe("webSearchTool", () => {
     const request = sent(fetchMock);
     expect(request.method).toBe("GET");
     expect(request.body).toBeUndefined();
-    expect(request.url).toBe(`${SCRAPER_API}?action=websearch&query=mrscraper+pricing`);
+    expect(request.url).toBe(`${SCRAPER_API}?action=websearch&query=mrscraper+pricing&numResults=10`);
     expect(result).toEqual({ status_code: 200, data: body, headers: { "content-type": "application/json" } });
   });
 

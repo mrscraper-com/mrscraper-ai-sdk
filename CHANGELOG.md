@@ -3,6 +3,39 @@
 All notable changes to `@mrscraper/ai-sdk` are documented here. The project
 follows [Semantic Versioning](https://semver.org/).
 
+## 0.5.0 - 2026-12-01
+
+- Tools, inputs, and requests follow MrScraper's Standard Service Reference
+  v1.3 (30 November 2026), like MrScraper MCP server 0.7.0. Tool names are
+  unchanged; every tool and input description uses the reference's text.
+- Inputs with a default are always sent, with the default when the model
+  leaves them out: `timeout` (300), `warmStart` and `blockResources` (false),
+  `maxAge` (0), `screenshot` (false on `scrapeHtml` and `scrapeJson`, `full` on
+  `getScreenshot`), `prompt` ("Extract all data as complete as possible.") and
+  `html` (true) on `scrapeJson`, and `numResults` (10) on `webSearch`. 0.4
+  sent `timeout`, `warmStart`, `blockResources`, `prompt`, and `numResults`
+  only when set. `browserRendering`, `waitForSelector`, `geoCode`,
+  `maxRetries`, `tokenCap`, `cookies`, and `country` are still sent only when
+  set.
+- Breaking: `scrapeHtml` `screenshot` is a boolean (was `full`, `top`, or
+  `<width>x<height>[-<zoom>]`). True captures a screenshot, sends
+  `browserRendering=true`, and returns JSON with `html` and `screenshot`.
+  Custom screenshot sizes stay on `getScreenshot`.
+- `waitForSelector` sends `browserRendering=true`, also when the model sets
+  `browserRendering` to false.
+- New inputs: `tokenCap` (integer, 0 or more) on `scrapeHtml`,
+  `scrapeMarkdown`, `getScreenshot`, and `scrapeJson`; `cookies` (name=value
+  pairs separated by semicolons, sent as given) on `scrapeHtml`,
+  `scrapeMarkdown`, and `getScreenshot`.
+- Query fields are sent in the reference's order, for example `scrapeHtml`:
+  `url`, `html`, `markdown`, `browserRendering`, `timeout`, `warmStart`,
+  `blockResources`, `waitForSelector`, `geoCode`, `saveResult`, `tokenCap`,
+  `maxAge`, `maxRetries`, `screenshot`, `cookies`. The schemas list inputs in
+  the reference's order too (changed on `scrapeMarkdown`, `getScreenshot`, and
+  `scrapeJson`).
+- The HTTP deadline of the page tools stays `timeout` plus 30 seconds (330 by
+  default).
+
 ## 0.4.0 - 2026-11-24
 
 - Inputs follow MrScraper's API reference and integration parameter spec.

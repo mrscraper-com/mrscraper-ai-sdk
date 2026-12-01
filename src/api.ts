@@ -54,8 +54,6 @@ const SCRAPER_API_URL = "https://api.mrscraper.com/";
 const STATUS_URL = "https://api.app.mrscraper.com/api/v1/subscription-accounts";
 /** scrapeJson switches to POST when its GET URL would be longer. */
 const MAX_GET_URL_LENGTH = 8000;
-/** The page timeout the API applies when the model sets none. */
-const DEFAULT_PAGE_TIMEOUT_SECONDS = 300;
 /** Response headers that carry credentials; they never reach the tool result. */
 const HIDDEN_RESPONSE_HEADERS: Record<string, true> = {
   authorization: true,
@@ -78,8 +76,8 @@ function endpoint(query: Query): string {
 }
 
 /** HTTP deadline of the page services: the page timeout plus 30 seconds. */
-function pageDeadline(timeout: number | undefined): number {
-  return (timeout ?? DEFAULT_PAGE_TIMEOUT_SECONDS) + 30;
+function pageDeadline(timeout: number): number {
+  return timeout + 30;
 }
 
 async function request<T>(
@@ -153,60 +151,81 @@ export function scrapeHtml(input: ScrapeHtmlInput, apiKey: string): Promise<MrSc
     maxAge,
     maxRetries,
     screenshot,
+    tokenCap,
+    cookies,
   } = input;
   const query = {
     url,
-    browserRendering,
+    html: true,
+    markdown: false,
+    // waitForSelector and a screenshot need a rendered page.
+    browserRendering: waitForSelector || screenshot ? true : browserRendering,
     timeout,
     warmStart,
     blockResources,
     waitForSelector,
     geoCode,
+    saveResult: true,
+    tokenCap,
     maxAge,
     maxRetries,
     screenshot,
-    html: true,
-    markdown: false,
-    saveResult: true,
+    cookies,
   };
   return request("GET", endpoint(query), apiKey, pageDeadline(timeout));
 }
 
 export function scrapeMarkdown(input: ScrapeMarkdownInput, apiKey: string): Promise<MrScraperResponse<PageData>> {
-  const { url, browserRendering, timeout, geoCode, warmStart, blockResources, waitForSelector, maxAge, maxRetries } =
-    input;
-  const query = {
+  const {
     url,
     browserRendering,
     timeout,
-    geoCode,
     warmStart,
     blockResources,
     waitForSelector,
+    geoCode,
     maxAge,
     maxRetries,
+    tokenCap,
+    cookies,
+  } = input;
+  const query = {
+    url,
     markdown: true,
     html: false,
     screenshot: false,
+    // waitForSelector needs a rendered page.
+    browserRendering: waitForSelector ? true : browserRendering,
+    timeout,
+    warmStart,
+    blockResources,
+    waitForSelector,
+    geoCode,
     saveResult: true,
+    tokenCap,
+    maxAge,
+    maxRetries,
+    cookies,
   };
   return request("GET", endpoint(query), apiKey, pageDeadline(timeout));
 }
 
 export function getScreenshot(input: GetScreenshotInput, apiKey: string): Promise<MrScraperResponse<PageData>> {
-  const { url, screenshot, timeout, geoCode, waitForSelector, maxAge, maxRetries } = input;
+  const { url, screenshot, timeout, waitForSelector, geoCode, maxAge, maxRetries, tokenCap, cookies } = input;
   const query = {
     url,
     screenshot,
-    timeout,
-    geoCode,
-    waitForSelector,
-    maxAge,
-    maxRetries,
-    browserRendering: true,
     html: false,
     markdown: false,
+    browserRendering: true,
+    timeout,
+    waitForSelector,
+    geoCode,
     saveResult: true,
+    tokenCap,
+    maxAge,
+    maxRetries,
+    cookies,
   };
   return request("GET", endpoint(query), apiKey, pageDeadline(timeout));
 }
@@ -220,31 +239,34 @@ export function scrapeJson(input: ScrapeJsonInput, apiKey: string): Promise<MrSc
     url,
     prompt,
     html,
-    screenshot,
     browserRendering,
-    waitForSelector,
+    timeout,
     warmStart,
     blockResources,
-    timeout,
+    waitForSelector,
     geoCode,
     maxAge,
     maxRetries,
+    screenshot,
+    tokenCap,
   } = input;
   const settings = {
     html,
-    screenshot,
-    browserRendering,
-    waitForSelector,
+    // waitForSelector needs a rendered page.
+    browserRendering: waitForSelector ? true : browserRendering,
+    timeout,
     warmStart,
     blockResources,
-    timeout,
+    waitForSelector,
     geoCode,
+    saveResult: true,
+    tokenCap,
     maxAge,
     maxRetries,
-    saveResult: true,
+    screenshot,
   };
   const deadline = pageDeadline(timeout);
-  const getUrl = endpoint({ url, prompt, ...settings, agent: "general" });
+  const getUrl = endpoint({ url, prompt, agent: "general", ...settings });
   if (getUrl.length <= MAX_GET_URL_LENGTH) return request("GET", getUrl, apiKey, deadline);
   // Too long for GET: url, prompt, and agent move to a JSON body; the other settings stay in the query.
   return request("POST", endpoint(settings), apiKey, deadline, { url, prompt, agent: "general" });
