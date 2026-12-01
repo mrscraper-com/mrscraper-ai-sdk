@@ -73,40 +73,40 @@ export function statusTool(options: MrScraperToolOptions = {}): Tool<StatusInput
 }
 
 /**
- * Retrieve the raw HTML of a page. Browser rendering and a screenshot are
- * optional. A requested screenshot reaches the model as an image.
+ * Retrieve the raw HTML of a page. Browser rendering is optional. A requested
+ * screenshot reaches the model as an image.
  */
 export function scrapeHtmlTool(options: MrScraperToolOptions = {}): Tool<ScrapeHtmlInput, MrScraperResponse<PageData>> {
   return tool({
-    description: "Retrieve the raw HTML of a page. Browser rendering and a screenshot are optional.",
+    description: "Retrieve the raw HTML of a page. Browser rendering is optional.",
     inputSchema: scrapeHtmlInput,
     execute: async (input) => scrapeHtml(input, apiKey(options)),
     toModelOutput: screenshotModelOutput,
   });
 }
 
-/** Retrieve a page as Markdown. Browser rendering is optional. */
+/** Retrieve a page as clean Markdown. Browser rendering is optional. */
 export function scrapeMarkdownTool(
   options: MrScraperToolOptions = {},
 ): Tool<ScrapeMarkdownInput, MrScraperResponse<PageData>> {
   return tool({
-    description: "Retrieve a page as Markdown. Browser rendering is optional.",
+    description: "Retrieve a page as clean Markdown. Browser rendering is optional.",
     inputSchema: scrapeMarkdownInput,
     execute: async (input) => scrapeMarkdown(input, apiKey(options)),
   });
 }
 
 /**
- * Capture a base64 PNG screenshot of the full page, the top viewport, or a
- * custom viewport size. Browser rendering is always enabled. The model
- * receives the screenshot as an image.
+ * Capture a base64 PNG screenshot of the full page, the first viewport, or a
+ * custom viewport. Browser rendering is always enabled. The model receives the
+ * screenshot as an image.
  */
 export function getScreenshotTool(
   options: MrScraperToolOptions = {},
 ): Tool<GetScreenshotInput, MrScraperResponse<PageData>> {
   return tool({
     description:
-      "Capture a base64 PNG screenshot of the full page, the top viewport, or a custom viewport size. Browser rendering is always enabled.",
+      "Capture a base64 PNG screenshot of the full page, the first viewport, or a custom viewport. Browser rendering is always enabled.",
     inputSchema: getScreenshotInput,
     execute: async (input) => getScreenshot(input, apiKey(options)),
     toModelOutput: screenshotModelOutput,
@@ -123,14 +123,12 @@ export function scrapeBrandTool(options: MrScraperToolOptions = {}): Tool<Scrape
 }
 
 /**
- * Extract structured JSON from a page using a natural-language prompt. Append
- * Json Schema: and a JSON schema to shape the output. A requested screenshot
- * reaches the model as an image.
+ * Extract structured JSON from a page using a natural-language prompt. A
+ * requested screenshot reaches the model as an image.
  */
 export function scrapeJsonTool(options: MrScraperToolOptions = {}): Tool<ScrapeJsonInput, MrScraperResponse> {
   return tool({
-    description:
-      "Extract structured JSON from a page using a natural-language prompt. Append Json Schema: and a JSON schema to shape the output.",
+    description: "Extract structured JSON from a page using a natural-language prompt.",
     inputSchema: scrapeJsonInput,
     execute: async (input) => scrapeJson(input, apiKey(options)),
     toModelOutput: screenshotModelOutput,
